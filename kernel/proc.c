@@ -152,6 +152,8 @@ found:
   p->cfs_start=0;
   p->weight=1024;
   p->in_runqueue=0;
+  p->total_sleep_ticks=0;
+  p->sleeping_since=0;
   //our modifications end
 
   // Allocate a trapframe page.
@@ -447,6 +449,7 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
             st.max_wait_ticks = pp->max_wait_ticks;
+	    st.total_sleep_ticks=pp->total_sleep_ticks;
 
             if (copyout(p->pagetable, p->sz, stataddr, (char *)&st,
                         sizeof(st)) < 0) {
@@ -668,6 +671,7 @@ sleep(void)
   acquire(&p->lock);
   if (p->chan != 0) {
     p->state = SLEEPING;
+    p->sleeping_since=ticks;
     sched();
   }
   release(&p->lock);
@@ -678,6 +682,7 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
+  unit now=ticks;
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
@@ -690,7 +695,8 @@ wakeup(void *chan)
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
         //our modifications start
-        p->runnable_since = ticks;
+	p->runnable_since = now;
+        p->total_sleep_ticks+=now-p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
 	cfs_enqueue(p,1);//futher modifications
@@ -707,6 +713,7 @@ int
 kkill(int pid)
 {
   struct proc *p;
+  uint now=ticks;
 
   if (pid == 0)
     return -1;
@@ -718,7 +725,8 @@ kkill(int pid)
       if (p->state == SLEEPING) {
         // Wake process from sleep().
         // our modifications start
-        p->runnable_since = ticks;
+        p->runnable_since = now;
+        p->total_sleep_ticks+=now-p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
 	cfs_enqueue(p,1);//futher modifications

@@ -120,4 +120,7 @@ struct proc {
   uint64 cfs_start;
   uint weight;
   int in_runqueue;
+
+  uint total_sleep_ticks;
+  unit sleeping_since;
 };

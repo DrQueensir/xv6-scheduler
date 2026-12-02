@@ -11,6 +11,7 @@ struct schedstat {
   uint total_run_ticks;
   uint context_switches;
   uint max_wait_ticks;
+  unit total_sleep_ticks;
 };
 
 #endif
