@@ -24,7 +24,8 @@ main(void)
 {
   printf("default tickets of this shell-spawned process: %d\n", gettickets());
 
-  check(settickets(50) == 0 && gettickets() == 50, "settickets(50) then gettickets() == 50");
+  check(settickets(50) == 0 && gettickets() == 50,
+        "settickets(50) then gettickets() == 50");
   check(settickets(0) < 0, "settickets(0) rejected");
   check(settickets(-5) < 0, "settickets(-5) rejected");
   check(settickets(10001) < 0, "settickets(10001) > MAX_TICKETS rejected");

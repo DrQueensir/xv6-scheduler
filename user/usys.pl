@@ -45,6 +45,7 @@ entry("uptime");
 entry("sync");
 #our modifications start
 entry("waitstat");
+# Lottery scheduling (Milestone 3)
 entry("settickets");
 entry("gettickets");
 entry("setseed");

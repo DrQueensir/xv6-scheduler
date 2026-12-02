@@ -75,8 +75,8 @@ sys_gettickets(void)
   return myproc()->tickets;
 }
 
-// setseed(s): reseed the scheduler's random number generator so
-// that experiments can be repeated exactly.
+// setseed(s): reseed the scheduler's random number generator so that
+// experiments can be repeated exactly.
 uint64
 sys_setseed(void)
 {

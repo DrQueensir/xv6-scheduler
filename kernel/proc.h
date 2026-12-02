@@ -117,5 +117,5 @@ struct proc {
   int has_run;
 
   // Lottery scheduling (Milestone 3)
-  int tickets;                 // Lottery tickets held; share of CPU ~ tickets / total
+  int tickets; // tickets held; CPU share ~ tickets / total
 };
