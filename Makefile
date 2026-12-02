@@ -13,6 +13,7 @@ OBJS = \
   $K/main.o \
   $K/vm.o \
   $K/proc.o \
+  $K/cfs.o \
   $K/swtch.o \
   $K/trampoline.o \
   $K/trap.o \
