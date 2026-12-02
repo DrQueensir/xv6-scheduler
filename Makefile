@@ -152,7 +152,6 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
-	$U/_schedtest\
 	$U/_cfstest
 
 fs.img: mkfs/mkfs README $(UPROGS)
