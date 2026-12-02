@@ -11,6 +11,7 @@ struct schedstat {
   uint total_run_ticks;
   uint context_switches;
   uint max_wait_ticks;
+  int tickets;              // lottery tickets held at exit (Milestone 3)
 };
 
 #endif

@@ -98,6 +98,7 @@ void            sleep_prepare(void*);
 void            sleep(void);
 void            userinit(void);
 int             kwait(uint64);
+void            lottery_seed(uint);
 int             kwaitstat(uint64, uint64);// our modification
 void            wakeup(void*);
 void            yield(void);

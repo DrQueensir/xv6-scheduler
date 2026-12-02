@@ -45,4 +45,7 @@ entry("uptime");
 entry("sync");
 #our modifications start
 entry("waitstat");
+entry("settickets");
+entry("gettickets");
+entry("setseed");
 #our modifications end
