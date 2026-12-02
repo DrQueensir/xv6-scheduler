@@ -115,4 +115,7 @@ struct proc {
   uint running_since;
 
   int has_run;
+
+  // Lottery scheduling (Milestone 3)
+  int tickets;                 // Lottery tickets held; share of CPU ~ tickets / total
 };

@@ -143,6 +143,9 @@ found:
   p->running_since = 0;
   p->has_run = 0;
 
+  // Lottery: safe default; userinit/kfork overwrite it
+  p->tickets = DEFAULT_TICKETS;
+
   //our modifications end
 
   // Allocate a trapframe page.
@@ -325,6 +328,8 @@ kfork(void)
   //our modifications start
   np->arrival_tick = ticks;
   np->runnable_since = ticks;
+  // Lottery: a child inherits its parent's ticket count
+  np->tickets = p->tickets;
   //our modiciations end
   np->state = RUNNABLE;
   release(&np->lock);
@@ -436,6 +441,7 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
             st.max_wait_ticks = pp->max_wait_ticks;
+            st.tickets = pp->tickets;
 
             if (copyout(p->pagetable, p->sz, stataddr, (char *)&st,
                         sizeof(st)) < 0) {
@@ -482,6 +488,51 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
+// ---------------------------------------------------------------
+// Lottery scheduling (Milestone 3)
+//
+// Each RUNNABLE process holds p->tickets lottery tickets. On every
+// scheduling decision the scheduler draws a random winning number in
+// [0, total_runnable_tickets) and walks the process table, summing
+// tickets, until the running sum exceeds the winning number. That
+// process runs for one timer quantum. Over many draws each process's
+// CPU share converges to tickets / total_tickets (Waldspurger & Weihl,
+// OSDI '94).
+// ---------------------------------------------------------------
+
+// Pseudo-random number generator: xorshift32 (Marsaglia, 2003).
+// The kernel has no RNG, and the scheduler needs a fast, lock-free
+// source of uniformly distributed numbers. The state is only touched
+// by the scheduler; tests run with CPUS=1, and with more CPUs a racy
+// update merely perturbs the random stream, which is harmless.
+static uint rand_state = 2463534242;
+
+static uint
+lottery_rand(void)
+{
+  uint x = rand_state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  rand_state = x;
+  return x;
+}
+
+// Seed the generator (used by the setseed() system call so test runs
+// can be made reproducible). A zero seed would lock xorshift at 0.
+void
+lottery_seed(uint seed)
+{
+  rand_state = seed ? seed : 2463534242;
+}
+
+// Per-CPU process scheduler.
+// Each CPU calls scheduler() after setting itself up.
+// Scheduler never returns.  It loops, doing:
+//  - hold a lottery among RUNNABLE processes to choose one.
+//  - swtch to start running that process.
+//  - eventually that process transfers control
+//    via swtch back to the scheduler.
 void
 scheduler(void)
 {
@@ -498,52 +549,70 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
+    // Pass 1: count tickets held by RUNNABLE processes.
+    // Locks are taken one at a time, so a process may change state
+    // between the two passes; pass 2 handles that by re-checking.
+    uint total = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-
-        // our modifications start
-
-        uint now = ticks;
-        uint waited = now - p->runnable_since;
-        p->total_wait_ticks += waited;
-
-        if (waited > p->max_wait_ticks) {
-          p->max_wait_ticks = waited;
-        }
-
-        if (!p->has_run) {
-          p->first_run_tick = now;
-          p->has_run = 1;
-        }
-
-        p->running_since = now;
-        p->context_switches++;
-
-        // our modifications end
-
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
-      }
+      if (p->state == RUNNABLE)
+        total += p->tickets;
       release(&p->lock);
     }
-    if (found == 0) {
+
+    if (total == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
+      continue;
     }
+
+    // Pass 2: draw the winning ticket and find its owner.
+    uint winner = lottery_rand() % total;
+    uint counter = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state != RUNNABLE) {
+        release(&p->lock);
+        continue;
+      }
+      counter += p->tickets;
+      if (counter <= winner) {
+        release(&p->lock);
+        continue;
+      }
+
+      // p holds the winning ticket. Switch to it.  It is the
+      // process's job to release its lock and then reacquire it
+      // before jumping back to us.
+
+      // Milestone 2 statistics (unchanged)
+      uint now = ticks;
+      uint waited = now - p->runnable_since;
+      p->total_wait_ticks += waited;
+      if (waited > p->max_wait_ticks)
+        p->max_wait_ticks = waited;
+      if (!p->has_run) {
+        p->first_run_tick = now;
+        p->has_run = 1;
+      }
+      p->running_since = now;
+      p->context_switches++;
+
+      p->state = RUNNING;
+      c->proc = p;
+      swtch(&c->context, &p->context);
+
+      // Don't re-enable interrupts on release.
+      mycpu()->intena = 0;
+
+      // Process is done running for now.
+      // It should have changed its p->state before coming back.
+      c->proc = 0;
+      release(&p->lock);
+      break; // one winner per lottery; hold a fresh draw next time
+    }
+    // If the winner's owner vanished between passes (counter never
+    // exceeded winner), we simply loop and hold a new lottery.
   }
 }
 

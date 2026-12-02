@@ -1,3 +1,6 @@
+// Lottery scheduling (Milestone 3)
+#define DEFAULT_TICKETS 10   // tickets given to init; children inherit from parent
+#define MAX_TICKETS 10000    // upper bound accepted by settickets()
 #define NPROC       64                // maximum number of processes
 #define NCPU        8                 // maximum number of CPUs
 #define NOFILE      16                // open files per process
