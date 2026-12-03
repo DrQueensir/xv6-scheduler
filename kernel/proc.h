@@ -123,4 +123,5 @@ struct proc {
 
   uint total_sleep_ticks;
   uint sleeping_since;
+  uint64 sched_select_time;
 };

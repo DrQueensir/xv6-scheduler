@@ -154,6 +154,7 @@ found:
   p->in_runqueue=0;
   p->total_sleep_ticks=0;
   p->sleeping_since=0;
+  p->sched_select_time=0;
   //our modifications end
 
   // Allocate a trapframe page.
@@ -448,6 +449,7 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_wait_ticks = pp->total_wait_ticks;
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
+	    st.sched_select_time=pp->sched_select_time;
             st.max_wait_ticks = pp->max_wait_ticks;
 	    st.total_sleep_ticks=pp->total_sleep_ticks;
 
@@ -511,6 +513,7 @@ scheduler(void)
     intr_on();
     intr_off();
     
+    uint64 select_start=r_time();
     struct proc *p=cfs_peek();
 
     if(p==0){
@@ -527,7 +530,7 @@ scheduler(void)
       release(&p->lock);
       continue;
     }
-    // our modifications start
+    p->sched_select_time+=r_time()-select_start;
 
     uint now = ticks;
     uint waited = now - p->runnable_since;
@@ -544,8 +547,7 @@ scheduler(void)
     
     p->running_since = now;
     p->context_switches++;
-    
-    // our modifications end
+   
     p->cfs_start=r_time();
 
     p->state = RUNNING;
