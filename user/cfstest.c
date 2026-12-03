@@ -59,6 +59,22 @@ main(void)
     dispatches[i] = st.context_switches;
     select_times[i] = st.sched_select_time;
     total_cpu += cpu[i];
+    printf("\nPID %d Scheduling Metrics:\n", pid);
+
+    printf("  Turnaround Time: %d ticks\n",
+           st.completion_tick - st.arrival_tick);
+
+    printf("  Response Time: %d ticks\n", st.first_run_tick - st.arrival_tick);
+
+    printf("  Waiting Time: %d ticks\n", st.total_wait_ticks);
+
+    printf("  CPU Runtime: %d ticks\n", st.total_run_ticks);
+
+    printf("  Scheduling Dispatches: %d\n", st.context_switches);
+
+    printf("  Maximum Wait Interval: %d ticks\n", st.max_wait_ticks);
+
+    printf("  Sleeping Time: %d ticks\n", st.total_sleep_ticks);
   }
 
   for (int i = 0; i < NCHILD; i++) {
