@@ -8,6 +8,9 @@
 //our modifications start
 #include "schedstat.h"
 //our modifications end
+//futher modifications start
+#include "cfs.h"
+//futher modifications end
 
 struct cpu cpus[NCPU];
 
@@ -54,6 +57,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  cfs_init(); //futher modifications
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -143,6 +147,14 @@ found:
   p->running_since = 0;
   p->has_run = 0;
 
+  //futher modifications
+  p->vruntime = 0;
+  p->cfs_start = 0;
+  p->weight = 1024;
+  p->in_runqueue = 0;
+  p->total_sleep_ticks = 0;
+  p->sleeping_since = 0;
+  p->sched_select_time = 0;
   //our modifications end
 
   // Allocate a trapframe page.
@@ -250,6 +262,7 @@ userinit(void)
   p->runnable_since = ticks;
   //our modifications end
   p->state = RUNNABLE;
+  cfs_enqueue(p, 1); //futher modifications
 
   release(&p->lock);
 }
@@ -327,6 +340,7 @@ kfork(void)
   np->runnable_since = ticks;
   //our modiciations end
   np->state = RUNNABLE;
+  cfs_enqueue(np, 1); //futher modifications
   release(&np->lock);
 
   return pid;
@@ -435,7 +449,9 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_wait_ticks = pp->total_wait_ticks;
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
+            st.sched_select_time = pp->sched_select_time;
             st.max_wait_ticks = pp->max_wait_ticks;
+            st.total_sleep_ticks = pp->total_sleep_ticks;
 
             if (copyout(p->pagetable, p->sz, stataddr, (char *)&st,
                         sizeof(st)) < 0) {
@@ -485,7 +501,6 @@ kwait(uint64 addr)
 void
 scheduler(void)
 {
-  struct proc *p;
   struct cpu *c = mycpu();
 
   c->proc = 0;
@@ -498,52 +513,58 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
+    uint64 select_start = r_time();
+    struct proc *p = cfs_peek();
 
-        // our modifications start
-
-        uint now = ticks;
-        uint waited = now - p->runnable_since;
-        p->total_wait_ticks += waited;
-
-        if (waited > p->max_wait_ticks) {
-          p->max_wait_ticks = waited;
-        }
-
-        if (!p->has_run) {
-          p->first_run_tick = now;
-          p->has_run = 1;
-        }
-
-        p->running_since = now;
-        p->context_switches++;
-
-        // our modifications end
-
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
-      }
-      release(&p->lock);
-    }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+    if (p == 0) {
       asm volatile("wfi");
+      continue;
     }
+    acquire(&p->lock);
+    if (p->state != RUNNABLE) {
+      release(&p->lock);
+      continue;
+    }
+
+    if (!cfs_take(p)) {
+      release(&p->lock);
+      continue;
+    }
+    p->sched_select_time += r_time() - select_start;
+
+    uint now = ticks;
+    uint waited = now - p->runnable_since;
+    p->total_wait_ticks += waited;
+
+    if (waited > p->max_wait_ticks) {
+      p->max_wait_ticks = waited;
+    }
+
+    if (!p->has_run) {
+      p->first_run_tick = now;
+      p->has_run = 1;
+    }
+
+    p->running_since = now;
+    p->context_switches++;
+
+    p->cfs_start = r_time();
+
+    p->state = RUNNING;
+    c->proc = p;
+    swtch(&c->context, &p->context);
+
+    // Don't re-enable interrupts on release.
+    mycpu()->intena = 0;
+
+    // Process is done running for now.
+    // It should have changed its p->state before coming back.
+    c->proc = 0;
+    if (p->state == RUNNABLE) {
+      cfs_enqueue(p, 0);
+    }
+
+    release(&p->lock);
   }
 }
 
@@ -570,6 +591,8 @@ sched(void)
     panic("sched interruptible");
   // our modifications start
   p->total_run_ticks += ticks - p->running_since;
+  uint64 elapsed = r_time() - p->cfs_start;       //futher modifications
+  p->vruntime += (elapsed * 1024ULL) / p->weight; //futher modifications
   // our modifications end
 
   intena = mycpu()->intena;
@@ -650,6 +673,7 @@ sleep(void)
   acquire(&p->lock);
   if (p->chan != 0) {
     p->state = SLEEPING;
+    p->sleeping_since = ticks;
     sched();
   }
   release(&p->lock);
@@ -660,6 +684,7 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
+  uint now = ticks;
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
@@ -672,9 +697,11 @@ wakeup(void *chan)
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
         //our modifications start
-        p->runnable_since = ticks;
+        p->runnable_since = now;
+        p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
+        cfs_enqueue(p, 1); //futher modifications
       }
     }
     release(&p->lock);
@@ -688,6 +715,7 @@ int
 kkill(int pid)
 {
   struct proc *p;
+  uint now = ticks;
 
   if (pid == 0)
     return -1;
@@ -699,9 +727,11 @@ kkill(int pid)
       if (p->state == SLEEPING) {
         // Wake process from sleep().
         // our modifications start
-        p->runnable_since = ticks;
+        p->runnable_since = now;
+        p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
+        cfs_enqueue(p, 1); //futher modifications
       }
       release(&p->lock);
       return 0;
