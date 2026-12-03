@@ -43,7 +43,7 @@ static void cfs_sift_up(int i){
 // recalibrating after the root node is removed
 static void cfs_sift_down(int i){
   for(;;){
-    int left=2*(i+1);
+    int left=(2*i)+1;
     int right=left+1;
     int smallest=i;
 

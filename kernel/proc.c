@@ -259,9 +259,9 @@ userinit(void)
   //our modifications start
   p->arrival_tick = ticks;
   p->runnable_since = ticks;
-  cfs_enqueue(p,1);//futher modifications
   //our modifications end
   p->state = RUNNABLE;
+  cfs_enqueue(p,1);//futher modifications
 
   release(&p->lock);
 }
@@ -337,9 +337,9 @@ kfork(void)
   //our modifications start
   np->arrival_tick = ticks;
   np->runnable_since = ticks;
-  cfs_enqueue(np,1);//futher modifications
   //our modiciations end
   np->state = RUNNABLE;
+  cfs_enqueue(np,1);//futher modifications
   release(&np->lock);
 
   return pid;
@@ -682,7 +682,7 @@ void
 wakeup(void *chan)
 {
   struct proc *p;
-  unit now=ticks;
+  uint now=ticks;
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);

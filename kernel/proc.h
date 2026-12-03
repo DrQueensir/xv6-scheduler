@@ -122,5 +122,5 @@ struct proc {
   int in_runqueue;
 
   uint total_sleep_ticks;
-  unit sleeping_since;
+  uint sleeping_since;
 };
