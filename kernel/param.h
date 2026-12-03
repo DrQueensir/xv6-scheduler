@@ -12,3 +12,9 @@
 #define FSSIZE      2000              // size of file system in blocks
 #define MAXPATH     128               // maximum file path name
 #define USERSTACK   1                 // user stack pages
+
+//our modifications start
+// Lottery scheduling (Milestone 3)
+#define DEFAULT_TICKETS 10    // tickets for init; children inherit
+#define MAX_TICKETS     10000 // upper bound accepted by settickets()
+//our modifications end

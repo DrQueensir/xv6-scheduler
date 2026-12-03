@@ -105,6 +105,9 @@ extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
 //our modifications start
 extern uint64 sys_waitstat(void);
+extern uint64 sys_settickets(void); // Milestone 3
+extern uint64 sys_gettickets(void); // Milestone 3
+extern uint64 sys_setseed(void);    // Milestone 3
 //our modifications end
 
 // An array mapping syscall numbers from syscall.h
@@ -135,6 +138,9 @@ static uint64 (*syscalls[])(void) = {
   [SYS_sync]    = sys_sync,
   //our modifications start
   [SYS_waitstat] = sys_waitstat,
+  [SYS_settickets] = sys_settickets, // Milestone 3
+  [SYS_gettickets] = sys_gettickets, // Milestone 3
+  [SYS_setseed] = sys_setseed,       // Milestone 3
   //our modifications end
   // clang-format on
 };

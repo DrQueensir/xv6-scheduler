@@ -143,6 +143,9 @@ found:
   p->running_since = 0;
   p->has_run = 0;
 
+  // Lottery (Milestone 3): default; userinit/kfork overwrite it
+  p->tickets = DEFAULT_TICKETS;
+
   //our modifications end
 
   // Allocate a trapframe page.
@@ -325,6 +328,8 @@ kfork(void)
   //our modifications start
   np->arrival_tick = ticks;
   np->runnable_since = ticks;
+  // Lottery (Milestone 3): a child inherits its parent's tickets
+  np->tickets = p->tickets;
   //our modiciations end
   np->state = RUNNABLE;
   release(&np->lock);
@@ -436,6 +441,7 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
             st.max_wait_ticks = pp->max_wait_ticks;
+            st.tickets = pp->tickets; // Milestone 3
 
             if (copyout(p->pagetable, p->sz, stataddr, (char *)&st,
                         sizeof(st)) < 0) {
@@ -475,6 +481,43 @@ kwait(uint64 addr)
 }
 //our modifications end
 
+//our modifications start
+// Lottery scheduling (Milestone 3)
+//
+// Each RUNNABLE process holds p->tickets lottery tickets. On every
+// scheduling decision the scheduler draws a random winning number in
+// [0, total runnable tickets) and walks the process table, summing
+// tickets, until the running sum exceeds the winning number. That
+// process runs for one timer quantum, so over many draws each
+// process's CPU share converges to tickets / total tickets
+// (Waldspurger & Weihl, OSDI '94).
+
+// xorshift32 pseudo-random number generator (Marsaglia, 2003).
+// The kernel has no RNG; this needs one word of state and a few
+// shifts per draw. Only the scheduler uses it; tests run with CPUS=1,
+// and on more CPUs a racy update only perturbs the random stream.
+static uint rand_state = 2463534242;
+
+static uint
+lottery_rand(void)
+{
+  uint x = rand_state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  rand_state = x;
+  return x;
+}
+
+// Reseed the generator (setseed() system call) so test runs are
+// reproducible. A zero seed would lock xorshift at 0.
+void
+lottery_seed(uint seed)
+{
+  rand_state = seed ? seed : 2463534242;
+}
+//our modifications end
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -499,8 +542,34 @@ scheduler(void)
     intr_off();
 
     int found = 0;
+
+    //our modifications start
+    // Lottery (Milestone 3), pass 1: total tickets of RUNNABLE
+    // processes. Locks are taken one at a time, so a process may change
+    // state before pass 2; pass 2 re-checks state under its lock.
+    uint total = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
+      if (p->state == RUNNABLE)
+        total += p->tickets;
+      release(&p->lock);
+    }
+    uint winner = total > 0 ? lottery_rand() % total : 0;
+    uint counter = 0;
+    //our modifications end
+
+    // Pass 2: run the process holding the winning ticket.
+    for (p = proc; p < &proc[NPROC] && total > 0; p++) {
+      acquire(&p->lock);
+      //our modifications start
+      if (p->state == RUNNABLE) {
+        counter += p->tickets;
+        if (counter <= winner) {
+          release(&p->lock); // not the winner; keep walking
+          continue;
+        }
+      }
+      //our modifications end
       if (p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
@@ -539,6 +608,10 @@ scheduler(void)
         found = 1;
       }
       release(&p->lock);
+      //our modifications start
+      if (found)
+        break; // one winner per lottery; hold a fresh draw next time
+      //our modifications end
     }
     if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
