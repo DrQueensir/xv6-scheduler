@@ -115,7 +115,7 @@ struct proc {
   uint running_since;
 
   int has_run;
-  //futher more modifications 
+  //futher more modifications
   uint64 vruntime;
   uint64 cfs_start;
   uint weight;

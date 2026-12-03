@@ -5,7 +5,7 @@
 struct proc;
 
 void cfs_init(void);
-void cfs_enqueue(struct proc *p,int normalize);
+void cfs_enqueue(struct proc *p, int normalize);
 struct proc *cfs_peek(void);
 int cfs_take(struct proc *p);
 
