@@ -115,4 +115,13 @@ struct proc {
   uint running_since;
 
   int has_run;
+  //futher more modifications
+  uint64 vruntime;
+  uint64 cfs_start;
+  uint weight;
+  int in_runqueue;
+
+  uint total_sleep_ticks;
+  uint sleeping_since;
+  uint64 sched_select_time;
 };
