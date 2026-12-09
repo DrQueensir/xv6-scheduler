@@ -6,7 +6,8 @@
 #include "proc.h"
 #include "defs.h"
 #include "cfs.h"
-
+// One timer tick's worth of vruntime credit for sleepers.
+#define CFS_SLEEPER_CREDIT 1000000ULL
 static struct {
   struct spinlock lock;
   struct proc *heap[NPROC];
@@ -97,10 +98,16 @@ cfs_enqueue(struct proc *p, int normalize)
   if (runqueue.count == NPROC) {
     panic("cfs queue full");
   }
-
-  if (normalize && p->vruntime < runqueue.min_vruntime) {
-    p->vruntime = runqueue.min_vruntime;
+  //fix
+  if (normalize) {
+    uint64 floor = runqueue.min_vruntime > CFS_SLEEPER_CREDIT
+                     ? runqueue.min_vruntime - CFS_SLEEPER_CREDIT
+                     : 0;
+    if (p->vruntime < floor) {
+      p->vruntime = floor;
+    }
   }
+  //fix end
   p->in_runqueue = 1;
 
   runqueue.heap[runqueue.count] = p;
