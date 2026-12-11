@@ -116,7 +116,9 @@ struct proc {
 
   int has_run;
   //futher more modifications
-  int tickets; // Lottery (Milestone 3): CPU share ~ tickets / total
+  uint64 run_start;      // r_time() at dispatch (M4)
+  uint64 total_run_time; // CPU time in timer units (M4)
+  int tickets;           // Lottery (Milestone 3): CPU share ~ tickets / total
 
   uint total_sleep_ticks;
   uint sleeping_since;

@@ -20,3 +20,8 @@
 #define DEFAULT_TICKETS 10    // tickets for init; children inherit
 #define MAX_TICKETS     10000 // upper bound accepted by settickets()
 //our modifications end
+
+//our modifications start
+// Shared M4 benchmark
+#define MAX_SHARES 100 // upper bound accepted by setshare()
+//our modifications end

@@ -153,6 +153,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_cfstest\
 	$U/_schedbench\
+	$U/_benchsuite\
 	$U/_lotterytest\
 	$U/_lotteryinherit
 

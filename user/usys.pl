@@ -49,4 +49,6 @@ entry("waitstat");
 entry("settickets");
 entry("gettickets");
 entry("setseed");
+# Shared M4 benchmark
+entry("setshare");
 #our modifications end

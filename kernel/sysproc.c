@@ -86,6 +86,25 @@ sys_setseed(void)
   return 0;
 }
 
+// Shared M4 benchmark syscall
+
+// setshare(n): give the caller n CPU shares, 1 <= n <= MAX_SHARES.
+// Lottery maps one share to DEFAULT_TICKETS tickets.
+uint64
+sys_setshare(void)
+{
+  int n;
+  struct proc *p = myproc();
+
+  argint(0, &n);
+  if (n < 1 || n > MAX_SHARES)
+    return -1;
+  acquire(&p->lock);
+  p->tickets = n * DEFAULT_TICKETS;
+  release(&p->lock);
+  return 0;
+}
+
 //our modifications end
 uint64
 sys_sbrk(void)

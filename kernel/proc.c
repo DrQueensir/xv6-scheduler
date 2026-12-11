@@ -148,6 +148,7 @@ found:
   p->total_sleep_ticks = 0;
   p->sleeping_since = 0;
   p->sched_select_time = 0;
+  p->total_run_time = 0; // M4
   //our modifications end
 
   // Allocate a trapframe page.
@@ -443,6 +444,7 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
             st.sched_select_time = pp->sched_select_time;
+            st.total_run_time = pp->total_run_time; // M4
             st.max_wait_ticks = pp->max_wait_ticks;
             st.total_sleep_ticks = pp->total_sleep_ticks;
             st.tickets = pp->tickets; // Milestone 3
@@ -600,6 +602,7 @@ scheduler(void)
 
     p->running_since = now;
     p->context_switches++;
+    p->run_start = r_time(); // M4: fine-grained runtime
     // our modifications end
 
     // Switch to chosen process.  It is the process's job
@@ -642,6 +645,7 @@ sched(void)
     panic("sched interruptible");
   // our modifications start
   p->total_run_ticks += ticks - p->running_since;
+  p->total_run_time += r_time() - p->run_start; // M4
   // our modifications end
 
   intena = mycpu()->intena;

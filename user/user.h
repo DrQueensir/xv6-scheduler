@@ -35,6 +35,8 @@ int waitstat(int *, struct schedstat *);
 int settickets(int);
 int gettickets(void);
 int setseed(int);
+// Shared M4 benchmark
+int setshare(int);
 //our modifications end
 
 // ulib.c

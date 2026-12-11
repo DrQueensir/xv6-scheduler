@@ -8,13 +8,23 @@
 //   io      - all jobs frequently sleep and wake
 //   stagger - jobs start useful work at different times
 //   finite  - jobs complete different fixed amounts of work
+//   weighted - equal CPU-bound jobs given 1:2:...:N shares (setshare)
 //
 // N      = number of child PROCESSES, from 2 to 8
 // AMOUNT = duration in ticks, except finite (workload size)
-// TRIAL  = run label; NOT a CPU count or random seed
+// TRIAL  = run label; also seeds the lottery RNG (no-op on CFS), so a
+//          given trial is reproducible and different trials differ
 //
 // Kernel metrics cover the entire child's lifetime, including
-// startup and exit, not just the timed workload interval.
+// startup and exit, not just the timed workload interval. Children
+// sleep (not spin) until the common start, so the barrier adds sleep
+// time but no CPU time.
+//
+// Each process also prints one machine-readable line:
+//   CSV,mode,n,amount,trial,proc,pid,shares,turnaround,response,
+//       waiting,cpu_ticks,sleeping,dispatches,max_wait,select_total,
+//       run_time,expected_share_tenths
+// run_time is CPU time in hardware timer units (finer than ticks).
 
 #include "kernel/types.h"
 #include "kernel/schedstat.h"
@@ -24,11 +34,12 @@
 #define BLOCK_ITERS 10000
 #define START_DELAY 20
 
-#define MODE_CPU     0
-#define MODE_MIXED   1
-#define MODE_IO      2
-#define MODE_STAGGER 3
-#define MODE_FINITE  4
+#define MODE_CPU      0
+#define MODE_MIXED    1
+#define MODE_IO       2
+#define MODE_STAGGER  3
+#define MODE_FINITE   4
+#define MODE_WEIGHTED 5
 
 struct result {
   int pid;
@@ -56,6 +67,8 @@ parse_mode(const char *name)
     return MODE_STAGGER;
   if (strcmp(name, "finite") == 0)
     return MODE_FINITE;
+  if (strcmp(name, "weighted") == 0)
+    return MODE_WEIGHTED;
 
   return -1;
 }
@@ -64,10 +77,10 @@ static void
 usage(void)
 {
   printf("Usage: schedbench MODE N AMOUNT TRIAL\n");
-  printf("MODE: cpu | mixed | io | stagger | finite\n");
+  printf("MODE: cpu | mixed | io | stagger | finite | weighted\n");
   printf("N: 2-8 processes (not CPUs)\n");
   printf("AMOUNT: ticks; for finite, work blocks\n");
-  printf("TRIAL: run label, not a random seed\n");
+  printf("TRIAL: run label; also seeds the lottery RNG\n");
 }
 
 static void
@@ -77,18 +90,25 @@ child_run(int mode, int index, int n, int amount, int start)
   uint64 blocks = 0;
   int own_start = start;
 
+  // Weighted mode: child i receives i + 1 shares (tickets or weight).
+  if (mode == MODE_WEIGHTED && setshare(index + 1) < 0) {
+    printf("BENCH_FAIL: setshare failed\n");
+    exit(1);
+  }
+
   if (mode == MODE_STAGGER)
     own_start += (index * amount) / n;
 
-  while (uptime() < own_start) {
-    if (mode == MODE_STAGGER)
-      pause(1);
-  }
+  // Sleep until the start so waiting does not count as CPU time.
+  while (uptime() < own_start)
+    pause(1);
 
   if (mode == MODE_FINITE) {
 
-    // Children perform increasing amounts of fixed work.
-    uint64 target = (uint64)amount * (index + 1) * 100;
+    // Children perform increasing amounts of fixed work. The factor of
+    // 500 makes even the smallest job run for ~2 s of CPU (~18 ticks),
+    // so no job finishes within a few ticks (M2 feedback).
+    uint64 target = (uint64)amount * (index + 1) * 500;
 
     while (blocks < target) {
       compute_block(&checksum);
@@ -165,6 +185,8 @@ main(int argc, char *argv[])
   memset(pids, 0, sizeof(pids));
   memset(res, 0, sizeof(res));
 
+  setseed(trial); // reproducible lottery draws; no-op on CFS
+
   int start = uptime() + START_DELAY;
   int created = 0;
   int failed = 0;
@@ -236,6 +258,7 @@ main(int argc, char *argv[])
   uint64 total_dispatches = 0;
   uint64 total_max_wait = 0;
   uint64 total_select = 0;
+  uint64 total_time = 0;
 
   uint max_wait_overall = 0;
 
@@ -250,6 +273,7 @@ main(int argc, char *argv[])
     total_dispatches += s->context_switches;
     total_max_wait += s->max_wait_ticks;
     total_select += s->sched_select_time;
+    total_time += s->total_run_time;
 
     if (s->max_wait_ticks > max_wait_overall)
       max_wait_overall = s->max_wait_ticks;
@@ -264,6 +288,15 @@ main(int argc, char *argv[])
 
     uint64 share =
       total_run ? (uint64)s->total_run_ticks * 1000 / total_run : 0;
+    uint64 fine_share = total_time ? s->total_run_time * 1000 / total_time : 0;
+    uint64 expected = 0;
+    int shares = 1;
+    if (mode == MODE_CPU)
+      expected = 1000 / n;
+    if (mode == MODE_WEIGHTED) {
+      shares = i + 1;
+      expected = (uint64)shares * 1000 / (n * (n + 1) / 2);
+    }
 
     uint64 avg_select =
       s->context_switches ? s->sched_select_time / s->context_switches : 0;
@@ -284,15 +317,26 @@ main(int argc, char *argv[])
 
     printf("  SelectionAvg=%ld hardware timer units/dispatch\n", avg_select);
 
+    printf("  RunTime=%ld hardware timer units\n", s->total_run_time);
+
     printf("  ActualCPUShare=");
     print_percent(share);
+    printf(" (ticks)  ");
+    print_percent(fine_share);
+    printf(" (timer)");
 
-    if (mode == MODE_CPU) {
+    if (mode == MODE_CPU || mode == MODE_WEIGHTED) {
       printf("  ExpectedCPUShare=");
-      print_percent(1000 / n);
+      print_percent(expected);
     }
 
     printf("\n");
+
+    printf("CSV,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%ld,%ld,%ld\n",
+           argv[1], n, amount, trial, i + 1, res[i].pid, shares, turn, resp,
+           s->total_wait_ticks, s->total_run_ticks, s->total_sleep_ticks,
+           s->context_switches, s->max_wait_ticks, s->sched_select_time,
+           s->total_run_time, expected);
   }
 
   // Print averages of the requested statistics.
@@ -314,7 +358,7 @@ main(int argc, char *argv[])
   printf("AvgSelectionOverhead=%ld hardware timer units/dispatch\n",
          total_dispatches ? total_select / total_dispatches : 0);
 
-  if (mode != MODE_CPU) {
+  if (mode != MODE_CPU && mode != MODE_WEIGHTED) {
     printf("CPU demand/arrivals differ; equal shares are not assumed.\n");
   }
 
