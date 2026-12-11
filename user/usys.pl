@@ -45,4 +45,7 @@ entry("uptime");
 entry("sync");
 #our modifications start
 entry("waitstat");
+# Shared M4 benchmark
+entry("setseed");
+entry("setshare");
 #our modifications end

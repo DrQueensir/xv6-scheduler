@@ -89,6 +89,10 @@ cfs_init(void)
 void
 cfs_enqueue(struct proc *p, int normalize)
 {
+  // M4: heap insertion is part of CFS's scheduling cost, so it is
+  // charged to sched_select_time like cfs_peek/cfs_take. Caller holds
+  // p->lock.
+  uint64 enq_start = r_time();
   acquire(&runqueue.lock);
 
   if (p->in_runqueue || p->state != RUNNABLE) {
@@ -119,6 +123,7 @@ cfs_enqueue(struct proc *p, int normalize)
   }
 
   release(&runqueue.lock);
+  p->sched_select_time += r_time() - enq_start;
 }
 
 // gives the root of the tree

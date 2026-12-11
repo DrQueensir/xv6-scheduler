@@ -14,3 +14,8 @@
 #define USERSTACK      1                 // user stack pages
 #define SCHED_INTERVAL 100000            // timer interrupt period (~10 ms)
 #define SCHED_PER_TICK 10 // timer interrupts per `ticks` increment (~100 ms)
+
+//our modifications start
+// Shared M4 benchmark
+#define MAX_SHARES 100 // upper bound accepted by setshare()
+//our modifications end

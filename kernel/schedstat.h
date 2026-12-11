@@ -13,6 +13,7 @@ struct schedstat {
   uint max_wait_ticks;
   uint total_sleep_ticks;
   uint64 sched_select_time;
+  uint64 total_run_time; // CPU time in hardware timer units (M4)
 };
 
 #endif

@@ -155,6 +155,7 @@ found:
   p->total_sleep_ticks = 0;
   p->sleeping_since = 0;
   p->sched_select_time = 0;
+  p->total_run_time = 0; // M4
   //our modifications end
 
   // Allocate a trapframe page.
@@ -450,6 +451,7 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
             st.sched_select_time = pp->sched_select_time;
+            st.total_run_time = pp->total_run_time; // M4
             st.max_wait_ticks = pp->max_wait_ticks;
             st.total_sleep_ticks = pp->total_sleep_ticks;
 
@@ -592,6 +594,7 @@ sched(void)
   // our modifications start
   p->total_run_ticks += ticks - p->running_since;
   uint64 elapsed = r_time() - p->cfs_start;       //futher modifications
+  p->total_run_time += elapsed;                   // M4
   p->vruntime += (elapsed * 1024ULL) / p->weight; //futher modifications
   // our modifications end
 

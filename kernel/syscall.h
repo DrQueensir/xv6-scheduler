@@ -24,4 +24,7 @@
 
 //our modifications start
 #define SYS_waitstat 23
+// Shared M4 benchmark syscalls
+#define SYS_setseed  26
+#define SYS_setshare 27
 //our modifications end

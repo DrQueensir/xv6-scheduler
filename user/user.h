@@ -31,6 +31,9 @@ int uptime(void);
 int sync(void);
 //our modifications start
 int waitstat(int *, struct schedstat *);
+// Shared M4 benchmark
+int setseed(int);
+int setshare(int);
 //our modifications end
 
 // ulib.c

@@ -153,7 +153,8 @@ UPROGS=\
 	$U/_dorphan\
 	$U/_sync\
 	$U/_cfstest\
-	$U/_schedbench
+	$U/_schedbench\
+	$U/_benchsuite
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

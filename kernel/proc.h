@@ -124,4 +124,5 @@ struct proc {
   uint total_sleep_ticks;
   uint sleeping_since;
   uint64 sched_select_time;
+  uint64 total_run_time; // CPU time in timer units (M4)
 };

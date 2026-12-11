@@ -49,6 +49,33 @@ sys_waitstat(void)
   return kwaitstat(status_addr, stats_addr);
 }
 
+// Shared M4 benchmark syscalls
+
+// setseed(s): CFS is deterministic, so this is a no-op kept for
+// interface parity with the lottery branch (schedbench calls it).
+uint64
+sys_setseed(void)
+{
+  return 0;
+}
+
+// setshare(n): give the caller n CPU shares, 1 <= n <= MAX_SHARES.
+// CFS maps one share to the default weight of 1024.
+uint64
+sys_setshare(void)
+{
+  int n;
+  struct proc *p = myproc();
+
+  argint(0, &n);
+  if (n < 1 || n > MAX_SHARES)
+    return -1;
+  acquire(&p->lock);
+  p->weight = 1024 * n;
+  release(&p->lock);
+  return 0;
+}
+
 //our modifications end
 uint64
 sys_sbrk(void)
