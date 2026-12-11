@@ -116,10 +116,7 @@ struct proc {
 
   int has_run;
   //futher more modifications
-  uint64 vruntime;
-  uint64 cfs_start;
-  uint weight;
-  int in_runqueue;
+  int tickets; // Lottery (Milestone 3): CPU share ~ tickets / total
 
   uint total_sleep_ticks;
   uint sleeping_since;

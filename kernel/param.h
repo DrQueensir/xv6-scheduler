@@ -14,3 +14,9 @@
 #define USERSTACK      1                 // user stack pages
 #define SCHED_INTERVAL 100000            // timer interrupt period (~10 ms)
 #define SCHED_PER_TICK 10 // timer interrupts per `ticks` increment (~100 ms)
+
+//our modifications start
+// Lottery scheduling (Milestone 3)
+#define DEFAULT_TICKETS 10    // tickets for init; children inherit
+#define MAX_TICKETS     10000 // upper bound accepted by settickets()
+//our modifications end
