@@ -6,20 +6,14 @@ Usage (from the repo root, in Ubuntu/WSL):
 
 LABEL names the scheduler on this branch, e.g. "lottery" or "cfs".
 TRIALS defaults to 3. The script builds xv6, boots it with one CPU,
-runs `benchsuite TRIALS`, and writes:
-    results/LABEL_raw.txt   full console output
-    results/LABEL.csv       one row per process per run
+runs `benchsuite TRIALS`, and saves the full console output to
+    results/LABEL.txt
 """
 import os
 import select
 import subprocess
 import sys
 import time
-
-HEADER = ("scheduler,mode,n,amount,trial,proc,pid,shares,turnaround,"
-          "response,waiting,cpu_ticks,sleeping,dispatches,max_wait,"
-          "select_total,run_time,expected_share_tenths")
-
 
 def main():
     if len(sys.argv) < 2:
@@ -38,7 +32,7 @@ def main():
     deadline = time.time() + 2 * 3600
     sent = False
     pending = ""
-    raw_path = f"results/{label}_raw.txt"
+    raw_path = f"results/{label}.txt"
     with open(raw_path, "wb") as raw:
         while time.time() < deadline:
             ready, _, _ = select.select([qemu.stdout], [], [], 1)
@@ -65,14 +59,8 @@ def main():
     subprocess.run(["pkill", "-f", "qemu-system-riscv64"],
                    stderr=subprocess.DEVNULL)
 
-    rows = [l.strip() for l in out.decode(errors="replace").splitlines()
-            if l.startswith("CSV,")]
-    with open(f"results/{label}.csv", "w") as f:
-        f.write(HEADER + "\n")
-        for r in rows:
-            f.write(f"{label},{r[4:]}\n")
-    print(f"Saved {len(rows)} rows to results/{label}.csv "
-          f"(raw log: {raw_path})")
+    passed = out.count(b"BENCH_PASS")
+    print(f"Saved results to {raw_path} ({passed} runs passed)")
     if b"SUITE_DONE" not in out:
         print("WARNING: suite did not finish; check the raw log.")
         sys.exit(1)
