@@ -116,12 +116,18 @@ struct proc {
 
   int has_run;
   //futher more modifications
-  uint64 vruntime;
-  uint64 cfs_start;
-  uint weight;
-  int in_runqueue;
+  uint64 run_start;      // r_time() at dispatch (M4)
+  uint64 total_run_time; // CPU time in timer units (M4)
+  int tickets;           // Lottery (Milestone 3): CPU share ~ tickets / total
 
   uint total_sleep_ticks;
   uint sleeping_since;
   uint64 sched_select_time;
+  // M4 fine-grained waiting (hardware timer units)
+  uint64 ready_at;        // r_time() when the process last became RUNNABLE
+  uint64 total_wait_time; // sum of RUNNABLE->RUNNING delays
+  uint64 max_wait_time;   // longest single RUNNABLE->RUNNING delay
+  uint64 wake_latency;    // sum of delays that started with a wakeup
+  uint wakeups;           // number of such wakeup->dispatch delays
+  int woke;               // set by wakeup/kill, cleared at dispatch
 };

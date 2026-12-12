@@ -8,9 +8,6 @@
 //our modifications start
 #include "schedstat.h"
 //our modifications end
-//futher modifications start
-#include "cfs.h"
-//futher modifications end
 
 struct cpu cpus[NCPU];
 
@@ -57,7 +54,6 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
-  cfs_init(); //futher modifications
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -148,13 +144,17 @@ found:
   p->has_run = 0;
 
   //futher modifications
-  p->vruntime = 0;
-  p->cfs_start = 0;
-  p->weight = 1024;
-  p->in_runqueue = 0;
+  p->tickets = DEFAULT_TICKETS; // Lottery (Milestone 3)
   p->total_sleep_ticks = 0;
   p->sleeping_since = 0;
   p->sched_select_time = 0;
+  p->ready_at = 0;
+  p->total_wait_time = 0;
+  p->max_wait_time = 0;
+  p->wake_latency = 0;
+  p->wakeups = 0;
+  p->woke = 0;
+  p->total_run_time = 0; // M4
   //our modifications end
 
   // Allocate a trapframe page.
@@ -260,9 +260,9 @@ userinit(void)
   //our modifications start
   p->arrival_tick = ticks;
   p->runnable_since = ticks;
+  p->ready_at = r_time(); // M4
   //our modifications end
   p->state = RUNNABLE;
-  cfs_enqueue(p, 1); //futher modifications
 
   release(&p->lock);
 }
@@ -338,9 +338,11 @@ kfork(void)
   //our modifications start
   np->arrival_tick = ticks;
   np->runnable_since = ticks;
+  np->ready_at = r_time(); // M4
+  // Lottery (Milestone 3): a child inherits its parent's tickets
+  np->tickets = p->tickets;
   //our modiciations end
   np->state = RUNNABLE;
-  cfs_enqueue(np, 1); //futher modifications
   release(&np->lock);
 
   return pid;
@@ -450,8 +452,14 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.total_run_ticks = pp->total_run_ticks;
             st.context_switches = pp->context_switches;
             st.sched_select_time = pp->sched_select_time;
+            st.total_run_time = pp->total_run_time; // M4
+            st.total_wait_time = pp->total_wait_time;
+            st.max_wait_time = pp->max_wait_time;
+            st.wake_latency = pp->wake_latency;
+            st.wakeups = pp->wakeups;
             st.max_wait_ticks = pp->max_wait_ticks;
             st.total_sleep_ticks = pp->total_sleep_ticks;
+            st.tickets = pp->tickets; // Milestone 3
 
             if (copyout(p->pagetable, p->sz, stataddr, (char *)&st,
                         sizeof(st)) < 0) {
@@ -491,6 +499,40 @@ kwait(uint64 addr)
 }
 //our modifications end
 
+//our modifications start
+// Lottery scheduling (Milestone 3)
+//
+// Each RUNNABLE process holds p->tickets lottery tickets. On every
+// scheduling decision the scheduler draws a random winning number in
+// [0, total runnable tickets) and walks the process table, summing
+// tickets, until the running sum exceeds the winning number. That
+// process runs for one timer quantum, so over many draws each
+// process's CPU share converges to tickets / total tickets
+// (Waldspurger & Weihl, OSDI '94).
+
+// xorshift32 pseudo-random number generator (Marsaglia, 2003).
+static uint rand_state = 2463534242;
+
+static uint
+lottery_rand(void)
+{
+  uint x = rand_state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  rand_state = x;
+  return x;
+}
+
+// Reseed the generator (setseed() system call) so test runs are
+// reproducible. A zero seed would lock xorshift at 0.
+void
+lottery_seed(uint seed)
+{
+  rand_state = seed ? seed : 2463534242;
+}
+//our modifications end
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -501,6 +543,7 @@ kwait(uint64 addr)
 void
 scheduler(void)
 {
+  struct proc *p;
   struct cpu *c = mycpu();
 
   c->proc = 0;
@@ -513,25 +556,57 @@ scheduler(void)
     intr_on();
     intr_off();
 
+    //our modifications start
+    // Selection overhead is measured from here until the winner is
+    // locked, the same span the CFS branch measures (peek + take).
     uint64 select_start = r_time();
-    struct proc *p = cfs_peek();
 
-    if (p == 0) {
+    // Pass 1: snapshot the RUNNABLE processes and their tickets. Locks
+    // are taken one at a time, so a process may change state after it
+    // is recorded; the winner is re-checked under its lock below.
+    struct proc *cand[NPROC];
+    uint ctick[NPROC];
+    int ncand = 0;
+    uint total = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state == RUNNABLE) {
+        cand[ncand] = p;
+        ctick[ncand] = p->tickets;
+        total += p->tickets;
+        ncand++;
+      }
+      release(&p->lock);
+    }
+
+    if (total == 0) {
+      // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
       continue;
     }
-    acquire(&p->lock);
-    if (p->state != RUNNABLE) {
-      release(&p->lock);
-      continue;
-    }
 
-    if (!cfs_take(p)) {
-      release(&p->lock);
-      continue;
+    // Pass 2: draw the winning ticket over the snapshot and find its
+    // owner. If that process is no longer RUNNABLE, hold a new lottery
+    // rather than running some other process (which would bias the
+    // draw toward whoever follows the winner in the table).
+    uint winner = lottery_rand() % total;
+    uint counter = 0;
+    int w = 0;
+    while (counter + ctick[w] <= winner) {
+      counter += ctick[w];
+      w++;
     }
+    struct proc *chosen = cand[w];
+    acquire(&chosen->lock);
+    if (chosen->state != RUNNABLE) {
+      release(&chosen->lock);
+      continue; // winner changed state between passes; redraw
+    }
+    p = chosen;
     p->sched_select_time += r_time() - select_start;
+    //our modifications end
 
+    // our modifications start
     uint now = ticks;
     uint waited = now - p->runnable_since;
     p->total_wait_ticks += waited;
@@ -547,9 +622,22 @@ scheduler(void)
 
     p->running_since = now;
     p->context_switches++;
+    // M4: fine-grained wait accounting
+    uint64 delay = r_time() - p->ready_at;
+    p->total_wait_time += delay;
+    if (delay > p->max_wait_time)
+      p->max_wait_time = delay;
+    if (p->woke) {
+      p->wake_latency += delay;
+      p->wakeups++;
+      p->woke = 0;
+    }
+    p->run_start = r_time(); // M4: fine-grained runtime
+    // our modifications end
 
-    p->cfs_start = r_time();
-
+    // Switch to chosen process.  It is the process's job
+    // to release its lock and then reacquire it
+    // before jumping back to us.
     p->state = RUNNING;
     c->proc = p;
     swtch(&c->context, &p->context);
@@ -560,10 +648,6 @@ scheduler(void)
     // Process is done running for now.
     // It should have changed its p->state before coming back.
     c->proc = 0;
-    if (p->state == RUNNABLE) {
-      cfs_enqueue(p, 0);
-    }
-
     release(&p->lock);
   }
 }
@@ -591,8 +675,7 @@ sched(void)
     panic("sched interruptible");
   // our modifications start
   p->total_run_ticks += ticks - p->running_since;
-  uint64 elapsed = r_time() - p->cfs_start;       //futher modifications
-  p->vruntime += (elapsed * 1024ULL) / p->weight; //futher modifications
+  p->total_run_time += r_time() - p->run_start; // M4
   // our modifications end
 
   intena = mycpu()->intena;
@@ -608,6 +691,7 @@ yield(void)
   acquire(&p->lock);
   //our modifications start
   p->runnable_since = ticks;
+  p->ready_at = r_time(); // M4
   // our modifications end
   p->state = RUNNABLE;
   sched();
@@ -698,10 +782,11 @@ wakeup(void *chan)
       if (p->state == SLEEPING) {
         //our modifications start
         p->runnable_since = now;
+        p->ready_at = r_time(); // M4
+        p->woke = 1;            // M4
         p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
-        cfs_enqueue(p, 1); //futher modifications
       }
     }
     release(&p->lock);
@@ -728,10 +813,11 @@ kkill(int pid)
         // Wake process from sleep().
         // our modifications start
         p->runnable_since = now;
+        p->ready_at = r_time(); // M4
+        p->woke = 1;            // M4
         p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
-        cfs_enqueue(p, 1); //futher modifications
       }
       release(&p->lock);
       return 0;

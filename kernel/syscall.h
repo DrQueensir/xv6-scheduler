@@ -24,4 +24,9 @@
 
 //our modifications start
 #define SYS_waitstat 23
+// Lottery scheduling (Milestone 3)
+#define SYS_settickets 24
+#define SYS_gettickets 25
+#define SYS_setseed    26
+#define SYS_setshare   27 // Shared M4 benchmark
 //our modifications end

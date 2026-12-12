@@ -49,6 +49,62 @@ sys_waitstat(void)
   return kwaitstat(status_addr, stats_addr);
 }
 
+// Lottery scheduling (Milestone 3)
+
+// settickets(n): set the calling process's ticket count.
+// Returns 0 on success, -1 if n is outside [1, MAX_TICKETS].
+uint64
+sys_settickets(void)
+{
+  int n;
+  struct proc *p = myproc();
+
+  argint(0, &n);
+  if (n < 1 || n > MAX_TICKETS)
+    return -1;
+  acquire(&p->lock);
+  p->tickets = n;
+  release(&p->lock);
+  return 0;
+}
+
+// gettickets(): return the calling process's ticket count.
+uint64
+sys_gettickets(void)
+{
+  return myproc()->tickets;
+}
+
+// setseed(s): reseed the scheduler's random number generator so that
+// experiments can be repeated exactly.
+uint64
+sys_setseed(void)
+{
+  int s;
+  argint(0, &s);
+  lottery_seed((uint)s);
+  return 0;
+}
+
+// Shared M4 benchmark syscall
+
+// setshare(n): give the caller n CPU shares, 1 <= n <= MAX_SHARES.
+// Lottery maps one share to DEFAULT_TICKETS tickets.
+uint64
+sys_setshare(void)
+{
+  int n;
+  struct proc *p = myproc();
+
+  argint(0, &n);
+  if (n < 1 || n > MAX_SHARES)
+    return -1;
+  acquire(&p->lock);
+  p->tickets = n * DEFAULT_TICKETS;
+  release(&p->lock);
+  return 0;
+}
+
 //our modifications end
 uint64
 sys_sbrk(void)
