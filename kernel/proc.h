@@ -123,4 +123,11 @@ struct proc {
   uint total_sleep_ticks;
   uint sleeping_since;
   uint64 sched_select_time;
+  // M4 fine-grained waiting (hardware timer units)
+  uint64 ready_at;        // r_time() when the process last became RUNNABLE
+  uint64 total_wait_time; // sum of RUNNABLE->RUNNING delays
+  uint64 max_wait_time;   // longest single RUNNABLE->RUNNING delay
+  uint64 wake_latency;    // sum of delays that started with a wakeup
+  uint wakeups;           // number of such wakeup->dispatch delays
+  int woke;               // set by wakeup/kill, cleared at dispatch
 };

@@ -148,6 +148,12 @@ found:
   p->total_sleep_ticks = 0;
   p->sleeping_since = 0;
   p->sched_select_time = 0;
+  p->ready_at = 0;
+  p->total_wait_time = 0;
+  p->max_wait_time = 0;
+  p->wake_latency = 0;
+  p->wakeups = 0;
+  p->woke = 0;
   p->total_run_time = 0; // M4
   //our modifications end
 
@@ -254,6 +260,7 @@ userinit(void)
   //our modifications start
   p->arrival_tick = ticks;
   p->runnable_since = ticks;
+  p->ready_at = r_time(); // M4
   //our modifications end
   p->state = RUNNABLE;
 
@@ -331,6 +338,7 @@ kfork(void)
   //our modifications start
   np->arrival_tick = ticks;
   np->runnable_since = ticks;
+  np->ready_at = r_time(); // M4
   // Lottery (Milestone 3): a child inherits its parent's tickets
   np->tickets = p->tickets;
   //our modiciations end
@@ -445,6 +453,10 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.context_switches = pp->context_switches;
             st.sched_select_time = pp->sched_select_time;
             st.total_run_time = pp->total_run_time; // M4
+            st.total_wait_time = pp->total_wait_time;
+            st.max_wait_time = pp->max_wait_time;
+            st.wake_latency = pp->wake_latency;
+            st.wakeups = pp->wakeups;
             st.max_wait_ticks = pp->max_wait_ticks;
             st.total_sleep_ticks = pp->total_sleep_ticks;
             st.tickets = pp->tickets; // Milestone 3
@@ -549,13 +561,21 @@ scheduler(void)
     // locked, the same span the CFS branch measures (peek + take).
     uint64 select_start = r_time();
 
-    // Pass 1: total tickets of RUNNABLE processes. Locks are taken one
-    // at a time, so pass 2 re-checks state under each lock.
+    // Pass 1: snapshot the RUNNABLE processes and their tickets. Locks
+    // are taken one at a time, so a process may change state after it
+    // is recorded; the winner is re-checked under its lock below.
+    struct proc *cand[NPROC];
+    uint ctick[NPROC];
+    int ncand = 0;
     uint total = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE)
+      if (p->state == RUNNABLE) {
+        cand[ncand] = p;
+        ctick[ncand] = p->tickets;
         total += p->tickets;
+        ncand++;
+      }
       release(&p->lock);
     }
 
@@ -565,23 +585,23 @@ scheduler(void)
       continue;
     }
 
-    // Pass 2: find the owner of the winning ticket.
+    // Pass 2: draw the winning ticket over the snapshot and find its
+    // owner. If that process is no longer RUNNABLE, hold a new lottery
+    // rather than running some other process (which would bias the
+    // draw toward whoever follows the winner in the table).
     uint winner = lottery_rand() % total;
     uint counter = 0;
-    struct proc *chosen = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        counter += p->tickets;
-        if (counter > winner) {
-          chosen = p; // keep its lock held
-          break;
-        }
-      }
-      release(&p->lock);
+    int w = 0;
+    while (counter + ctick[w] <= winner) {
+      counter += ctick[w];
+      w++;
     }
-    if (chosen == 0)
-      continue; // winner changed state between passes; draw again
+    struct proc *chosen = cand[w];
+    acquire(&chosen->lock);
+    if (chosen->state != RUNNABLE) {
+      release(&chosen->lock);
+      continue; // winner changed state between passes; redraw
+    }
     p = chosen;
     p->sched_select_time += r_time() - select_start;
     //our modifications end
@@ -602,6 +622,16 @@ scheduler(void)
 
     p->running_since = now;
     p->context_switches++;
+    // M4: fine-grained wait accounting
+    uint64 delay = r_time() - p->ready_at;
+    p->total_wait_time += delay;
+    if (delay > p->max_wait_time)
+      p->max_wait_time = delay;
+    if (p->woke) {
+      p->wake_latency += delay;
+      p->wakeups++;
+      p->woke = 0;
+    }
     p->run_start = r_time(); // M4: fine-grained runtime
     // our modifications end
 
@@ -661,6 +691,7 @@ yield(void)
   acquire(&p->lock);
   //our modifications start
   p->runnable_since = ticks;
+  p->ready_at = r_time(); // M4
   // our modifications end
   p->state = RUNNABLE;
   sched();
@@ -751,6 +782,8 @@ wakeup(void *chan)
       if (p->state == SLEEPING) {
         //our modifications start
         p->runnable_since = now;
+        p->ready_at = r_time(); // M4
+        p->woke = 1;            // M4
         p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
@@ -780,6 +813,8 @@ kkill(int pid)
         // Wake process from sleep().
         // our modifications start
         p->runnable_since = now;
+        p->ready_at = r_time(); // M4
+        p->woke = 1;            // M4
         p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
