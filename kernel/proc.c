@@ -155,6 +155,12 @@ found:
   p->total_sleep_ticks = 0;
   p->sleeping_since = 0;
   p->sched_select_time = 0;
+  p->ready_at = 0;
+  p->total_wait_time = 0;
+  p->max_wait_time = 0;
+  p->wake_latency = 0;
+  p->wakeups = 0;
+  p->woke = 0;
   p->total_run_time = 0; // M4
   //our modifications end
 
@@ -261,6 +267,7 @@ userinit(void)
   //our modifications start
   p->arrival_tick = ticks;
   p->runnable_since = ticks;
+  p->ready_at = r_time(); // M4
   //our modifications end
   p->state = RUNNABLE;
   cfs_enqueue(p, 1); //futher modifications
@@ -339,6 +346,7 @@ kfork(void)
   //our modifications start
   np->arrival_tick = ticks;
   np->runnable_since = ticks;
+  np->ready_at = r_time(); // M4
   //our modiciations end
   np->state = RUNNABLE;
   cfs_enqueue(np, 1); //futher modifications
@@ -452,6 +460,10 @@ kwaitstat(uint64 addr, uint64 stataddr)
             st.context_switches = pp->context_switches;
             st.sched_select_time = pp->sched_select_time;
             st.total_run_time = pp->total_run_time; // M4
+            st.total_wait_time = pp->total_wait_time;
+            st.max_wait_time = pp->max_wait_time;
+            st.wake_latency = pp->wake_latency;
+            st.wakeups = pp->wakeups;
             st.max_wait_ticks = pp->max_wait_ticks;
             st.total_sleep_ticks = pp->total_sleep_ticks;
 
@@ -549,6 +561,16 @@ scheduler(void)
 
     p->running_since = now;
     p->context_switches++;
+    // M4: fine-grained wait accounting
+    uint64 delay = r_time() - p->ready_at;
+    p->total_wait_time += delay;
+    if (delay > p->max_wait_time)
+      p->max_wait_time = delay;
+    if (p->woke) {
+      p->wake_latency += delay;
+      p->wakeups++;
+      p->woke = 0;
+    }
 
     p->cfs_start = r_time();
 
@@ -611,6 +633,7 @@ yield(void)
   acquire(&p->lock);
   //our modifications start
   p->runnable_since = ticks;
+  p->ready_at = r_time(); // M4
   // our modifications end
   p->state = RUNNABLE;
   sched();
@@ -701,6 +724,8 @@ wakeup(void *chan)
       if (p->state == SLEEPING) {
         //our modifications start
         p->runnable_since = now;
+        p->ready_at = r_time(); // M4
+        p->woke = 1;            // M4
         p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;
@@ -731,6 +756,8 @@ kkill(int pid)
         // Wake process from sleep().
         // our modifications start
         p->runnable_since = now;
+        p->ready_at = r_time(); // M4
+        p->woke = 1;            // M4
         p->total_sleep_ticks += now - p->sleeping_since;
         //our modifications end
         p->state = RUNNABLE;

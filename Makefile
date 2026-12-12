@@ -154,6 +154,8 @@ UPROGS=\
 	$U/_sync\
 	$U/_cfstest\
 	$U/_schedbench\
+	$U/_compbench\
+	$U/_m4suite\
 	$U/_benchsuite
 
 fs.img: mkfs/mkfs README $(UPROGS)
