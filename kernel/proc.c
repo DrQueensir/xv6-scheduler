@@ -500,36 +500,16 @@ kwait(uint64 addr)
 //our modifications end
 
 //our modifications start
-// Lottery scheduling (Milestone 3)
+// Round Robin baseline (Milestone 4)
 //
-// Each RUNNABLE process holds p->tickets lottery tickets. On every
-// scheduling decision the scheduler draws a random winning number in
-// [0, total runnable tickets) and walks the process table, summing
-// tickets, until the running sum exceeds the winning number. That
-// process runs for one timer quantum, so over many draws each
-// process's CPU share converges to tickets / total tickets
-// (Waldspurger & Weihl, OSDI '94).
-
-// xorshift32 pseudo-random number generator (Marsaglia, 2003).
-static uint rand_state = 2463534242;
-
-static uint
-lottery_rand(void)
-{
-  uint x = rand_state;
-  x ^= x << 13;
-  x ^= x >> 17;
-  x ^= x << 5;
-  rand_state = x;
-  return x;
-}
-
-// Reseed the generator (setseed() system call) so test runs are
-// reproducible. A zero seed would lock xorshift at 0.
+// This is xv6's original policy: scan the process table in order and
+// run each RUNNABLE process for one quantum. It ignores tickets and
+// weights. setseed()/setshare() are accepted (so the shared benchmark
+// runs unchanged) but have no effect on scheduling.
 void
 lottery_seed(uint seed)
 {
-  rand_state = seed ? seed : 2463534242;
+  (void)seed; // no randomness in Round Robin
 }
 //our modifications end
 
@@ -556,99 +536,66 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    //our modifications start
-    // Selection overhead is measured from here until the winner is
-    // locked, the same span the CFS branch measures (peek + take).
+    int found = 0;
+    // M4: selection overhead = time spent scanning the table since the
+    // previous dispatch ended, until the next RUNNABLE process is found.
     uint64 select_start = r_time();
-
-    // Pass 1: snapshot the RUNNABLE processes and their tickets. Locks
-    // are taken one at a time, so a process may change state after it
-    // is recorded; the winner is re-checked under its lock below.
-    struct proc *cand[NPROC];
-    uint ctick[NPROC];
-    int ncand = 0;
-    uint total = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
-        cand[ncand] = p;
-        ctick[ncand] = p->tickets;
-        total += p->tickets;
-        ncand++;
+        p->sched_select_time += r_time() - select_start; // M4
+
+        // our modifications start
+        uint now = ticks;
+        uint waited = now - p->runnable_since;
+        p->total_wait_ticks += waited;
+
+        if (waited > p->max_wait_ticks) {
+          p->max_wait_ticks = waited;
+        }
+
+        if (!p->has_run) {
+          p->first_run_tick = now;
+          p->has_run = 1;
+        }
+
+        p->running_since = now;
+        p->context_switches++;
+        // M4: fine-grained wait accounting
+        uint64 delay = r_time() - p->ready_at;
+        p->total_wait_time += delay;
+        if (delay > p->max_wait_time)
+          p->max_wait_time = delay;
+        if (p->woke) {
+          p->wake_latency += delay;
+          p->wakeups++;
+          p->woke = 0;
+        }
+        p->run_start = r_time(); // M4: fine-grained runtime
+                                 // our modifications end
+
+        // Switch to chosen process.  It is the process's job
+        // to release its lock and then reacquire it
+        // before jumping back to us.
+        p->state = RUNNING;
+        c->proc = p;
+        swtch(&c->context, &p->context);
+
+        // Don't re-enable interrupts on release.
+        mycpu()->intena = 0;
+
+        // Process is done running for now.
+        // It should have changed its p->state before coming back.
+        c->proc = 0;
+        found = 1;
+        select_start = r_time(); // M4: next selection starts now
       }
       release(&p->lock);
     }
-
-    if (total == 0) {
+    if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
-      continue;
     }
-
-    // Pass 2: draw the winning ticket over the snapshot and find its
-    // owner. If that process is no longer RUNNABLE, hold a new lottery
-    // rather than running some other process (which would bias the
-    // draw toward whoever follows the winner in the table).
-    uint winner = lottery_rand() % total;
-    uint counter = 0;
-    int w = 0;
-    while (counter + ctick[w] <= winner) {
-      counter += ctick[w];
-      w++;
-    }
-    struct proc *chosen = cand[w];
-    acquire(&chosen->lock);
-    if (chosen->state != RUNNABLE) {
-      release(&chosen->lock);
-      continue; // winner changed state between passes; redraw
-    }
-    p = chosen;
-    p->sched_select_time += r_time() - select_start;
-    //our modifications end
-
-    // our modifications start
-    uint now = ticks;
-    uint waited = now - p->runnable_since;
-    p->total_wait_ticks += waited;
-
-    if (waited > p->max_wait_ticks) {
-      p->max_wait_ticks = waited;
-    }
-
-    if (!p->has_run) {
-      p->first_run_tick = now;
-      p->has_run = 1;
-    }
-
-    p->running_since = now;
-    p->context_switches++;
-    // M4: fine-grained wait accounting
-    uint64 delay = r_time() - p->ready_at;
-    p->total_wait_time += delay;
-    if (delay > p->max_wait_time)
-      p->max_wait_time = delay;
-    if (p->woke) {
-      p->wake_latency += delay;
-      p->wakeups++;
-      p->woke = 0;
-    }
-    p->run_start = r_time(); // M4: fine-grained runtime
-    // our modifications end
-
-    // Switch to chosen process.  It is the process's job
-    // to release its lock and then reacquire it
-    // before jumping back to us.
-    p->state = RUNNING;
-    c->proc = p;
-    swtch(&c->context, &p->context);
-
-    // Don't re-enable interrupts on release.
-    mycpu()->intena = 0;
-
-    // Process is done running for now.
-    // It should have changed its p->state before coming back.
-    c->proc = 0;
-    release(&p->lock);
   }
 }
 

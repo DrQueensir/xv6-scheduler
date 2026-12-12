@@ -155,9 +155,7 @@ UPROGS=\
 	$U/_schedbench\
 	$U/_compbench\
 	$U/_m4suite\
-	$U/_benchsuite\
-	$U/_lotterytest\
-	$U/_lotteryinherit
+	$U/_benchsuite
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
